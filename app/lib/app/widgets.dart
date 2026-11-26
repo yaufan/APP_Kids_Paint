@@ -152,6 +152,26 @@ class ChunkyButton extends StatelessWidget {
   }
 }
 
+/// What the phone's back key or back gesture does on a screen (2.2.2): the
+/// same as the screen's own back button ([onBack]), so it never closes the
+/// app from the middle of it; on the town, where there is nothing to go
+/// back to, nothing at all ([onBack] null).
+class BackKey extends StatelessWidget {
+  const BackKey({super.key, required this.onBack, required this.child});
+
+  final VoidCallback? onBack;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) onBack?.call();
+        },
+        child: child,
+      );
+}
+
 /// A white rounded square with an icon: back to the map, undo, close.
 class NavButton extends StatelessWidget {
   const NavButton({super.key, required this.icon, required this.label, required this.onPressed, this.color = KidColors.ink});

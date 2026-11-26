@@ -59,34 +59,42 @@ void main() {
       expect(clock.read(playTimeProvider)!.almostOver, isTrue);
       await play.add(const Duration(minutes: 3));
       expect(clock.read(playTimeProvider)!.over, isTrue);
+      // Ten more minutes from now: the half minute past the limit is given back.
       await play.extend(10);
-      expect(clock.read(playTimeProvider)!.left, const Duration(minutes: 9, seconds: 30));
+      expect(clock.read(playTimeProvider)!.left, const Duration(minutes: 10, seconds: 30));
       clock.dispose();
 
       final reopened = await open();
       expect(reopened.read(playTimeProvider)!.played, const Duration(minutes: 30, seconds: 30));
-      expect(reopened.read(playTimeProvider)!.allowed, const Duration(minutes: 40));
+      expect(reopened.read(playTimeProvider)!.allowed, const Duration(minutes: 41));
       reopened.dispose();
     });
 
-    test('a new day starts from nothing', () async {
+    test('「再玩 10 分鐘」 after a picture finished far past the limit still gives ten minutes', () async {
       final clock = await open();
-      await clock.read(playTimeProvider.notifier).add(const Duration(minutes: 45));
-      expect(clock.read(playTimeProvider)!.over, isTrue);
-      now = now.add(const Duration(days: 1));
-      await clock.read(playTimeProvider.notifier).add(Duration.zero);
-      expect(clock.read(playTimeProvider)!.played, Duration.zero);
+      final play = clock.read(playTimeProvider.notifier);
+      await play.add(const Duration(minutes: 30 + 12)); // ten minutes of grace and more
+      expect(clock.read(playTimeProvider)!.wayOver, isTrue);
+      await play.extend(10);
       expect(clock.read(playTimeProvider)!.over, isFalse);
+      expect(clock.read(playTimeProvider)!.left, const Duration(minutes: 10));
       clock.dispose();
     });
 
-    test('no limit means it is never over', () async {
-      await SettingsRepository(db).setDailyMinutes(SettingsRepository.noLimit);
+    test('a phone clock moved back to yesterday gives no new day, also after closing', () async {
       final clock = await open();
-      await clock.read(playTimeProvider.notifier).add(const Duration(hours: 3));
-      expect(clock.read(playTimeProvider)!.allowed, isNull);
-      expect(clock.read(playTimeProvider)!.over, isFalse);
+      await clock.read(playTimeProvider.notifier).add(const Duration(minutes: 45));
+      final today = now;
+      now = now.subtract(const Duration(days: 1));
+      await clock.read(playTimeProvider.notifier).add(Duration.zero);
+      expect(clock.read(playTimeProvider)!.over, isTrue, reason: 'still the same day of play');
       clock.dispose();
+
+      final reopened = await open();
+      expect(reopened.read(playTimeProvider)!.played, const Duration(minutes: 45));
+      expect(reopened.read(playTimeProvider)!.over, isTrue);
+      reopened.dispose();
+      now = today;
     });
   });
 

@@ -118,7 +118,9 @@ class _AlbumScreenState extends ConsumerState<AlbumScreen> {
           ]),
         );
 
-    return Scaffold(
+    return BackKey(
+      onBack: () => context.go('/'),
+      child: Scaffold(
       body: PaperBackground(
         child: SafeArea(
           child: Column(children: [
@@ -216,6 +218,7 @@ class _AlbumScreenState extends ConsumerState<AlbumScreen> {
           ]),
         ),
       ),
+    ),
     );
   }
 }

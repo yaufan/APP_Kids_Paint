@@ -2,20 +2,25 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../app/art.dart';
 import '../../app/strings.dart';
 import '../../app/theme.dart';
 import '../../app/widgets.dart';
+import '../../core/providers.dart';
+import '../../core/repositories.dart';
 
 /// A question an adult answers easily but a 2.5–5 year old cannot read:
 /// the numbers are written out in Chinese characters.
 class ParentGateChallenge {
   ParentGateChallenge(this.a, this.b);
 
+  /// Five to nine plus five to nine: the answer always has two digits, so
+  /// one key pressed at random never opens the gate (2.2.2).
   factory ParentGateChallenge.random([math.Random? random]) {
     final r = random ?? math.Random();
-    return ParentGateChallenge(3 + r.nextInt(7), 3 + r.nextInt(7));
+    return ParentGateChallenge(5 + r.nextInt(5), 5 + r.nextInt(5));
   }
 
   final int a;
@@ -57,50 +62,104 @@ abstract final class ParentPass {
   }
 }
 
-/// Full screen, so a child cannot tap past it. The bear asks the child to
-/// fetch a grown-up; wrong answers get a new question, and after three in a
-/// row the gate waits a minute.
-class ParentGatePage extends StatefulWidget {
-  const ParentGatePage({super.key});
+/// The parent gate's wrong answers and waits ([GateLock]), kept in the
+/// settings so closing the app does not clear them; null while it loads.
+final gateLockProvider = NotifierProvider<GateLockKeeper, GateLock?>(GateLockKeeper.new);
 
-  static const maxMisses = 3;
-  static const lockout = Duration(minutes: 1);
-
-  // Kept for the whole session, so closing and reopening does not reset them.
-  static int _misses = 0;
-  static DateTime? _lockedUntil;
-
+class GateLockKeeper extends Notifier<GateLock?> {
   @override
-  State<ParentGatePage> createState() => _ParentGatePageState();
+  GateLock? build() {
+    ref.watch(settingsRepositoryProvider).gateLock().then((lock) {
+      if (ref.mounted) state ??= lock;
+    });
+    return null;
+  }
+
+  Future<void> set(GateLock lock) async {
+    state = lock;
+    await ref.read(settingsRepositoryProvider).setGateLock(lock);
+  }
 }
 
-class _ParentGatePageState extends State<ParentGatePage> {
+/// Full screen, so a child cannot tap past it. The bear asks the child to
+/// fetch a grown-up; wrong answers get a new question, and after three in a
+/// row the gate waits: a minute, then five, then fifteen, until a right
+/// answer. It closes by itself when the app leaves the screen or after
+/// [idleLimit] without a touch (2.2.2).
+class ParentGatePage extends ConsumerStatefulWidget {
+  const ParentGatePage({super.key});
+
+  /// Parent mode and the gate close after this long without a touch.
+  static const idleLimit = Duration(minutes: 5);
+
+  /// How many gates are open (the time on them is not the child's play).
+  static final showing = ValueNotifier<int>(0);
+
+  @override
+  ConsumerState<ParentGatePage> createState() => _ParentGatePageState();
+}
+
+class _ParentGatePageState extends ConsumerState<ParentGatePage> {
   var _challenge = ParentGateChallenge.random();
   var _typed = '';
-  bool _wrong = false;
-  Timer? _tick;
+  bool _wrong = false, _closed = false, _wasLocked = false;
+  Timer? _tick, _idle;
+  late final AppLifecycleListener _life;
 
   @override
   void initState() {
     super.initState();
+    ParentGatePage.showing.value++;
+    _life = AppLifecycleListener(onHide: () => _close(false));
+    _awake();
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (_locked && mounted) setState(() {});
+      if (!mounted) return;
+      final lock = ref.read(gateLockProvider);
+      // A clock moved back before the wait began: it begins again now.
+      final seen = lock?.seenAt(_now);
+      if (seen != null && !identical(seen, lock)) ref.read(gateLockProvider.notifier).set(seen);
+      // While it waits, the seconds count down; then the keys come back.
+      final locked = _locked;
+      if (locked || locked != _wasLocked) setState(() => _wasLocked = locked);
     });
   }
 
   @override
   void dispose() {
+    ParentGatePage.showing.value--;
+    _life.dispose();
     _tick?.cancel();
+    _idle?.cancel();
     super.dispose();
   }
 
-  bool get _locked {
-    final until = ParentGatePage._lockedUntil;
-    return until != null && DateTime.now().isBefore(until);
+  DateTime get _now => ref.read(clockProvider)();
+
+  /// A touch: the gate stays open another [ParentGatePage.idleLimit].
+  void _awake() {
+    _idle?.cancel();
+    _idle = Timer(ParentGatePage.idleLimit, () => _close(false));
   }
 
+  /// Leaves the gate ([ok]: answered right).
+  void _close(bool ok) {
+    if (!mounted || _closed) return;
+    _closed = true;
+    final route = ModalRoute.of(context);
+    if (route == null || route.isCurrent) {
+      Navigator.of(context).pop(ok);
+    } else if (route.isActive) {
+      Navigator.of(context).removeRoute(route);
+    }
+  }
+
+  /// How long the gate still waits; null while its memory loads.
+  Duration? get _wait => ref.read(gateLockProvider)?.waitAt(_now);
+
+  bool get _locked => (_wait ?? Duration.zero) > Duration.zero;
+
   void _key(String k) {
-    if (_locked) return;
+    if (_wait != Duration.zero) return; // waiting, or still loading
     setState(() {
       _wrong = false;
       if (k == '⌫') {
@@ -112,26 +171,25 @@ class _ParentGatePageState extends State<ParentGatePage> {
     });
     final need = '${_challenge.answer}'.length;
     if (_typed.length < need) return;
+    final keeper = ref.read(gateLockProvider.notifier);
     if (_challenge.check(_typed)) {
-      ParentGatePage._misses = 0;
-      Navigator.of(context).pop(true);
+      keeper.set(const GateLock());
+      _close(true);
       return;
     }
+    keeper.set((ref.read(gateLockProvider) ?? const GateLock()).missed(_now));
     setState(() {
       _wrong = true;
       _typed = '';
       _challenge = ParentGateChallenge.random();
-      if (++ParentGatePage._misses >= ParentGatePage.maxMisses) {
-        ParentGatePage._misses = 0;
-        ParentGatePage._lockedUntil = DateTime.now().add(ParentGatePage.lockout);
-      }
     });
   }
 
   @override
   Widget build(BuildContext context) {
-    final locked = _locked;
-    final wait = locked ? ParentGatePage._lockedUntil!.difference(DateTime.now()).inSeconds + 1 : 0;
+    ref.watch(gateLockProvider);
+    final wait = _wait ?? Duration.zero;
+    final locked = wait > Duration.zero;
     final need = '${_challenge.answer}'.length;
     Widget box(int i) => Container(
           width: 64,
@@ -168,7 +226,9 @@ class _ParentGatePageState extends State<ParentGatePage> {
 
     return Scaffold(
       backgroundColor: KidColors.parentBg,
-      body: SafeArea(
+      body: Listener(
+        onPointerDown: (_) => _awake(),
+        child: SafeArea(
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 460),
@@ -183,7 +243,7 @@ class _ParentGatePageState extends State<ParentGatePage> {
                   label: Strings.cancel,
                   excludeSemantics: true,
                   child: Pressable(
-                    onTap: () => Navigator.of(context).pop(false),
+                    onTap: () => _close(false),
                     child: Container(
                       width: 48,
                       height: 48,
@@ -231,6 +291,7 @@ class _ParentGatePageState extends State<ParentGatePage> {
             ]),
           ),
         ),
+      ),
       ),
     );
   }

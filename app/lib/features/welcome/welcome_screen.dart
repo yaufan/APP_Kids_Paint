@@ -7,6 +7,7 @@ import '../../app/theme.dart';
 import '../../app/widgets.dart';
 import '../../core/places.dart';
 import '../../core/providers.dart';
+import '../../core/voice.dart';
 
 /// The first screen on the first day: name the town (the name in front
 /// of 的小鎮; a parent types it) and pick the animal friend who shows the child around.
@@ -31,7 +32,7 @@ class _WelcomeScreenState extends ConsumerState<WelcomeScreen> {
 
   void _pick(String animal) {
     setState(() => _buddy = animal);
-    ref.read(voiceProvider).say(Strings.buddySays(animalNames[animal] ?? ''));
+    sayAs(this, ref.read(voiceProvider), Strings.buddySays(animalNames[animal] ?? ''));
   }
 
   Future<void> _go(String buddy) async {

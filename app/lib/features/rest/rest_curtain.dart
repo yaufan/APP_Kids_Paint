@@ -12,6 +12,7 @@ import '../../app/widgets.dart';
 import '../../core/play_time.dart';
 import '../../core/providers.dart';
 import '../../core/sounds.dart';
+import '../../core/voice.dart';
 import '../parent/parent_gate.dart';
 
 /// Ends the day's play gently, over every screen.
@@ -24,6 +25,10 @@ import '../parent/parent_gate.dart';
 /// - The rest screen: the pigeon asleep, how many pictures were finished
 ///   today, "see you tomorrow". Behind the parent gate a grown-up can add
 ///   time. The next day starts afresh.
+/// - The time on the rest screen, the parent gate and in parent mode is not
+///   the child's play (2.2.2), nor is the time out of sight. Parent mode
+///   closes when the app leaves the screen or after five minutes without a
+///   touch.
 class RestCurtain extends ConsumerStatefulWidget {
   const RestCurtain({super.key, required this.router, required this.child});
 
@@ -43,17 +48,31 @@ class RestCurtain extends ConsumerStatefulWidget {
 class _RestCurtainState extends ConsumerState<RestCurtain> {
   String _path = '/';
   String? _bubble;
-  Timer? _bubbleTimer, _lockAgain;
+  Timer? _bubbleTimer, _lockAgain, _idleTimer;
   var _warned = false, _toldWhenDone = false;
   var _asking = false, _unlocked = false;
   var _resting = false;
+
+  /// Whether the app is out of sight: no checks, no rest starting (2.2.2).
+  var _hidden = false;
   int _finishedToday = 0;
+  late final AppLifecycleListener _life;
+
+  /// How long a parent page has gone without a touch.
+  var _idle = Duration.zero;
+  static const _idleCheck = Duration(seconds: 15);
 
   @override
   void initState() {
     super.initState();
     _path = _currentPath;
     widget.router.routerDelegate.addListener(_routeChanged);
+    ParentGatePage.showing.addListener(_gateChanged);
+    _life = AppLifecycleListener(onHide: _onHide, onShow: _onShow);
+    _idleTimer = Timer.periodic(_idleCheck, (_) => _idleTick());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _counting();
+    });
   }
 
   /// The page on top. The configuration's own uri leaves out pages that
@@ -64,11 +83,16 @@ class _RestCurtainState extends ConsumerState<RestCurtain> {
     return top is ImperativeRouteMatch ? top.matches.uri.path : config.uri.path;
   }
 
+  bool get _inParentMode => _path.startsWith('/parent');
+
   @override
   void dispose() {
     widget.router.routerDelegate.removeListener(_routeChanged);
+    ParentGatePage.showing.removeListener(_gateChanged);
+    _life.dispose();
     _bubbleTimer?.cancel();
     _lockAgain?.cancel();
+    _idleTimer?.cancel();
     super.dispose();
   }
 
@@ -76,28 +100,89 @@ class _RestCurtainState extends ConsumerState<RestCurtain> {
   void _routeChanged() => WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted || _currentPath == _path) return;
         setState(() => _path = _currentPath);
+        _idle = Duration.zero;
         _check(ref.read(playTimeProvider));
+        _counting();
       });
+
+  // A gate opens in the middle of building a page: look after the frame.
+  void _gateChanged() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _counting();
+      });
+
+  /// Out of sight. Parent mode (and the gate, by itself) closes: whoever
+  /// opens the app next is a child until a grown-up answers again.
+  void _onHide() {
+    _hidden = true;
+    _closeParent();
+    if (_unlocked) setState(() => _unlocked = false);
+    _lockAgain?.cancel();
+  }
+
+  void _onShow() {
+    _hidden = false;
+    _idle = Duration.zero;
+    _check(ref.read(playTimeProvider));
+    _counting();
+  }
+
+  /// Back to the town from parent mode; the way in is used up.
+  void _closeParent() {
+    ParentPass.take();
+    _idle = Duration.zero;
+    if (_inParentMode) widget.router.go('/');
+  }
+
+  void _idleTick() {
+    if (!mounted || _hidden) return;
+    if (!_inParentMode) {
+      _idle = Duration.zero;
+      return;
+    }
+    _idle += _idleCheck;
+    if (_idle >= ParentGatePage.idleLimit) _closeParent();
+  }
+
+  /// Whether the time now is the child's play: not the rest screen, the
+  /// parent gate or parent mode (2.2.2).
+  void _counting() {
+    final play = ref.read(playTimeProvider);
+    final notPlay = _inParentMode || ParentGatePage.showing.value > 0 || (_resting && _shows(play));
+    ref.read(playTimeProvider.notifier).playing = !notPlay;
+  }
 
   void _say(String text) {
     _bubbleTimer?.cancel();
     setState(() => _bubble = text);
-    ref.read(voiceProvider).say(text);
+    sayAs(this, ref.read(voiceProvider), text);
     _bubbleTimer = Timer(const Duration(seconds: 7), () {
       if (mounted) setState(() => _bubble = null);
     });
   }
 
   bool _shows(PlayTime? play) =>
-      play != null && play.over && !_asking && !_path.startsWith('/parent') && (!RestCurtain.busy(_path) || play.wayOver);
+      play != null &&
+      play.over &&
+      !_asking &&
+      !_inParentMode &&
+      (!RestCurtain.busy(_path) || play.wayOver);
+
+  void _setResting(bool resting) {
+    if (resting == _resting) return;
+    setState(() {
+      _resting = resting;
+      if (!resting) _unlocked = false;
+    });
+    ref.read(restShowingProvider.notifier).set(resting);
+  }
 
   void _check(PlayTime? play) {
-    if (play == null) return;
+    if (play == null || _hidden) return;
     final left = play.left;
     if (left == null || left > PlayTime.warnBefore) _warned = false; // a parent gave more time
     if (!play.over) {
       _toldWhenDone = false;
-      if (_resting) setState(() => _resting = _unlocked = false);
+      _setResting(false);
     }
     if (play.almostOver && !_warned) {
       _warned = true;
@@ -108,22 +193,21 @@ class _RestCurtainState extends ConsumerState<RestCurtain> {
     }
     final shows = _shows(play);
     if (shows && !_resting) _startResting();
-    if (!shows && _resting && !_asking) setState(() => _resting = false);
+    if (!shows && _resting && !_asking) _setResting(false);
+    _counting();
   }
 
   Future<void> _startResting() async {
     _bubbleTimer?.cancel();
     ref.read(soundsProvider).play(Sfx.lullaby);
-    setState(() {
-      _resting = true;
-      _bubble = null;
-    });
+    setState(() => _bubble = null);
+    _setResting(true);
     final now = ref.read(clockProvider)();
     final child = ref.read(currentChildProvider).value;
     final finished = child == null ? 0 : await ref.read(artworkRepositoryProvider).finishedSince(child.id, DateTime(now.year, now.month, now.day));
     if (!mounted) return;
     setState(() => _finishedToday = finished);
-    ref.read(voiceProvider).say('${Strings.restTitle(finished)}${Strings.restBody}');
+    sayAs(this, ref.read(voiceProvider), '${Strings.restTitle(finished)}${Strings.restBody}');
   }
 
   Future<void> _askParent() async {
@@ -137,17 +221,26 @@ class _RestCurtainState extends ConsumerState<RestCurtain> {
       _asking = false;
       _unlocked = ok;
     });
+    _counting();
     // A grown-up who walks away does not leave the buttons to the child.
     _lockAgain?.cancel();
-    if (ok) _lockAgain = Timer(RestCurtain.unlockedFor, () => mounted ? setState(() => _unlocked = false) : null);
+    if (ok) {
+      _lockAgain = Timer(RestCurtain.unlockedFor, () {
+        ParentPass.take();
+        if (mounted) setState(() => _unlocked = false);
+      });
+    }
   }
 
   Future<void> _extend(int minutes) async {
+    ParentPass.take(); // more time, not parent mode
+    _lockAgain?.cancel();
     await ref.read(playTimeProvider.notifier).extend(minutes);
     if (mounted) setState(() => _unlocked = false);
   }
 
   void _toParentMode() {
+    _lockAgain?.cancel();
     setState(() => _unlocked = false);
     widget.router.push('/parent');
   }
@@ -157,27 +250,31 @@ class _RestCurtainState extends ConsumerState<RestCurtain> {
     ref.listen(playTimeProvider, (_, play) => _check(play));
     final play = ref.watch(playTimeProvider);
     final resting = _resting && _shows(play);
-    return Stack(fit: StackFit.expand, children: [
-      widget.child,
-      if (_bubble != null && !resting)
-        Positioned(
-          top: MediaQuery.paddingOf(context).top + 10,
-          left: 16,
-          right: 16,
-          child: Center(child: PopIn(key: ValueKey(_bubble), child: _PigeonSays(_bubble!))),
-        ),
-      if (resting)
-        Overlay.wrap(
-          child: _RestScreen(
-            finished: _finishedToday,
-            unlocked: _unlocked,
-            onAskParent: _askParent,
-            onTenMore: () => _extend(10),
-            onNoLimit: () => _extend(24 * 60),
-            onParentMode: _toParentMode,
+    // Any touch keeps parent mode open (it closes after five idle minutes).
+    return Listener(
+      onPointerDown: (_) => _idle = Duration.zero,
+      child: Stack(fit: StackFit.expand, children: [
+        widget.child,
+        if (_bubble != null && !resting)
+          Positioned(
+            top: MediaQuery.paddingOf(context).top + 10,
+            left: 16,
+            right: 16,
+            child: Center(child: PopIn(key: ValueKey(_bubble), child: _PigeonSays(_bubble!))),
           ),
-        ),
-    ]);
+        if (resting)
+          Overlay.wrap(
+            child: _RestScreen(
+              finished: _finishedToday,
+              unlocked: _unlocked,
+              onAskParent: _askParent,
+              onTenMore: () => _extend(10),
+              onNoLimit: () => _extend(24 * 60),
+              onParentMode: _toParentMode,
+            ),
+          ),
+      ]),
+    );
   }
 }
 

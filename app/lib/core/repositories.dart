@@ -29,6 +29,14 @@ class ChildRepository {
         avatar: avatar == null ? const Value.absent() : Value(avatar),
       ));
 
+  /// Parent mode 「刪掉這位小朋友」: the child, their places and every
+  /// artwork row (the artworks' files go first, `ArtworkService.deleteChild`).
+  Future<void> delete(int id) => _db.transaction(() async {
+        await (_db.delete(_db.artworks)..where((a) => a.childId.equals(id))).go();
+        await (_db.delete(_db.places)..where((p) => p.childId.equals(id))).go();
+        await (_db.delete(_db.children)..where((c) => c.id.equals(id))).go();
+      });
+
   /// The first child, created on first launch so the app works right away.
   Future<Child> ensureDefault() async {
     final first = await (_db.select(_db.children)
@@ -129,6 +137,9 @@ class ArtworkRepository {
     if (favoritesOnly) query.where((a) => a.isFavorite.equals(true));
     return query.watch();
   }
+
+  /// Every artwork of [childId], drafts too.
+  Future<List<Artwork>> allOf(int childId) => (_db.select(_db.artworks)..where((a) => a.childId.equals(childId))).get();
 
   Future<void> toggleFavorite(int id) async {
     final art = await get(id);
@@ -292,13 +303,50 @@ class SettingsRepository {
   /// What was played on [day] (`2026-10-27`): seconds on screen and minutes
   /// a parent added. Another day's record counts as nothing.
   Future<({int seconds, int extraMinutes})> playOn(String day) async {
+    final record = await playRecord();
+    if (record == null || record.day != day) return (seconds: 0, extraMinutes: 0);
+    return (seconds: record.seconds, extraMinutes: record.extraMinutes);
+  }
+
+  /// The last day played and what was played on it; null if none.
+  Future<({String day, int seconds, int extraMinutes})?> playRecord() async {
     final parts = (await _value(playKey) ?? '').split(' ');
-    if (parts.length != 3 || parts[0] != day) return (seconds: 0, extraMinutes: 0);
-    return (seconds: int.tryParse(parts[1]) ?? 0, extraMinutes: int.tryParse(parts[2]) ?? 0);
+    if (parts.length != 3) return null;
+    return (day: parts[0], seconds: int.tryParse(parts[1]) ?? 0, extraMinutes: int.tryParse(parts[2]) ?? 0);
   }
 
   Future<void> setPlayOn(String day, {required int seconds, required int extraMinutes}) =>
       _put(playKey, '$day $seconds $extraMinutes');
+
+  static const currentChildKey = 'current_child';
+
+  /// Who was using the app last (2.2.2): siblings stay themselves after the
+  /// phone closed the app.
+  Future<int?> currentChild() async => int.tryParse(await _value(currentChildKey) ?? '');
+
+  Future<void> setCurrentChild(int id) => _put(currentChildKey, '$id');
+
+  static const gateLockKey = 'gate_lock';
+
+  /// The parent gate's wrong answers and waits (2.2.2), kept when the app closes.
+  Future<GateLock> gateLock() async => GateLock.decode(await _value(gateLockKey));
+
+  Future<void> setGateLock(GateLock lock) => _put(gateLockKey, lock.encode());
+
+  static const pickingKey = 'picking';
+
+  /// What the phone's camera or album was opened for (2.2.2): a photo to
+  /// make a page from (`photo`) or a drawing on paper (`paper`), so a photo
+  /// that comes back after the phone closed the app goes the right way.
+  Future<String?> picking() => _value(pickingKey);
+
+  Future<void> setPicking(String? what) async {
+    if (what == null) {
+      await (_db.delete(_db.settings)..where((s) => s.key.equals(pickingKey))).go();
+    } else {
+      await _put(pickingKey, what);
+    }
+  }
 
   static const welcomedKey = 'welcomed';
 
@@ -318,6 +366,64 @@ class SettingsRepository {
         await _db.delete(_db.children).go();
         await _db.delete(_db.settings).go();
       });
+}
+
+/// The parent gate's memory (2.2.2): wrong answers in a row, and the wait
+/// after three of them, longer each time (1, 5, then 15 minutes) until a
+/// right answer.
+class GateLock {
+  const GateLock({this.misses = 0, this.lockouts = 0, this.lockedAt, this.lockFor = Duration.zero});
+
+  /// Wrong answers since the last wait (or the last right answer).
+  final int misses;
+
+  /// Waits in a row: the next one is longer.
+  final int lockouts;
+
+  /// When the wait began, and how long it is.
+  final DateTime? lockedAt;
+  final Duration lockFor;
+
+  static const maxMisses = 3;
+  static const waits = [Duration(minutes: 1), Duration(minutes: 5), Duration(minutes: 15)];
+
+  /// How long the gate still waits at [now] (zero: it does not).
+  Duration waitAt(DateTime now) {
+    final at = lockedAt;
+    if (at == null) return Duration.zero;
+    // A phone clock moved back before the wait began: it waits its length
+    // from now ([at] is moved then), never for ever.
+    if (now.isBefore(at)) return lockFor;
+    final left = at.add(lockFor).difference(now);
+    return left.isNegative ? Duration.zero : left;
+  }
+
+  /// The same wait, begun again at [now] if the clock went back before it
+  /// began (else this one).
+  GateLock seenAt(DateTime now) {
+    final at = lockedAt;
+    return at != null && now.isBefore(at) ? GateLock(misses: misses, lockouts: lockouts, lockedAt: now, lockFor: lockFor) : this;
+  }
+
+  /// A wrong answer at [now]: the third in a row starts the next wait.
+  GateLock missed(DateTime now) {
+    if (misses + 1 < maxMisses) return GateLock(misses: misses + 1, lockouts: lockouts, lockedAt: lockedAt, lockFor: lockFor);
+    return GateLock(lockouts: lockouts + 1, lockedAt: now, lockFor: waits[lockouts.clamp(0, waits.length - 1)]);
+  }
+
+  String encode() => '$misses $lockouts ${lockedAt?.millisecondsSinceEpoch ?? 0} ${lockFor.inSeconds}';
+
+  static GateLock decode(String? s) {
+    final parts = (s ?? '').split(' ').map(int.tryParse).toList();
+    if (parts.length != 4 || parts.contains(null)) return const GateLock();
+    final at = parts[2]!;
+    return GateLock(
+      misses: parts[0]!,
+      lockouts: parts[1]!,
+      lockedAt: at == 0 ? null : DateTime.fromMillisecondsSinceEpoch(at),
+      lockFor: Duration(seconds: parts[3]!),
+    );
+  }
 }
 
 /// What a child's town is called before 的小鎮: the name they gave it, or

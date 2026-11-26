@@ -17,6 +17,7 @@ import '../../core/creatures.dart';
 import '../../core/db/database.dart';
 import '../../core/festivals.dart';
 import '../../core/places.dart';
+import '../../core/play_time.dart';
 import '../../core/providers.dart';
 import '../../core/repositories.dart';
 import '../../core/sounds.dart';
@@ -171,6 +172,24 @@ class _SceneScreenState extends ConsumerState<SceneScreen> with TickerProviderSt
     }
   }
 
+  ModalRoute<Object?>? _route;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _route = ModalRoute.of(context);
+  }
+
+  /// Whether this place is what the child sees now: on top of the other
+  /// pages, the app on the screen, no rest screen over it (2.2.2). Only then
+  /// do the creatures talk and customers or rockets come by themselves.
+  bool get _live {
+    if (!mounted || ref.read(restShowingProvider)) return false;
+    final app = WidgetsBinding.instance.lifecycleState;
+    if (app != null && app != AppLifecycleState.resumed && app != AppLifecycleState.inactive) return false;
+    return _route?.isCurrent ?? true;
+  }
+
   @override
   void dispose() {
     _clock.dispose();
@@ -188,14 +207,15 @@ class _SceneScreenState extends ConsumerState<SceneScreen> with TickerProviderSt
     _visit.dispose();
     _liftoff.dispose();
     _throw.dispose();
-    _voice?.stop();
+    final voice = _voice;
+    if (voice != null) hushIfLast(this, voice);
     _sounds.release(this);
     super.dispose();
   }
 
   /// A random creature (not the one that just spoke) says something.
   void _chat() {
-    if (!mounted || _residents.isEmpty || _sale != null || _meal != null) return;
+    if (!_live || _residents.isEmpty || _sale != null || _meal != null) return;
     final others = [for (final a in _residents) if (a.id != _saying?.id) a];
     _say((others.isEmpty ? _residents : others)[_random.nextInt(others.isEmpty ? _residents.length : others.length)]);
   }
@@ -226,15 +246,16 @@ class _SceneScreenState extends ConsumerState<SceneScreen> with TickerProviderSt
   /// [id] (an artwork; 0 for a customer) says [text] in a bubble and out
   /// loud, the voice [voiceAfter] a call it just made.
   void _speak(int id, String text, {Duration voiceAfter = Duration.zero}) {
+    if (!_live) return;
     setState(() => _saying = (id: id, text: text));
     final voice = ref.read(voiceProvider);
     _voice = voice;
     _voiceLater?.cancel();
     if (voiceAfter == Duration.zero) {
-      voice.say(text);
+      sayAs(this, voice, text);
     } else {
       _voiceLater = Timer(voiceAfter, () {
-        if (mounted && _saying?.text == text) voice.say(text);
+        if (_live && _saying?.text == text) sayAs(this, voice, text);
       });
     }
     _hush?.cancel();
@@ -270,9 +291,11 @@ class _SceneScreenState extends ConsumerState<SceneScreen> with TickerProviderSt
     setState(() => _held = (id: art.id, at: pose.at - const Offset(0, _lift), grab: pose.at - at));
   }
 
-  void _carry(Offset finger, SceneView view) {
+  /// The finger holding resident [id] moved (another finger on another
+  /// resident moves nothing: only one is held at a time).
+  void _carry(int id, Offset finger, SceneView view) {
     final held = _held;
-    if (held == null) return;
+    if (held == null || held.id != id) return;
     _held = (id: held.id, at: view.toScene(finger) + held.grab - const Offset(0, _lift), grab: held.grab);
   }
 
@@ -344,7 +367,7 @@ class _SceneScreenState extends ConsumerState<SceneScreen> with TickerProviderSt
 
   /// A rocket counts down and takes off, and lands again a moment later.
   void _launch(Artwork rocket) {
-    if (!mounted || _launching != null) return;
+    if (!_live || _launching != null) return;
     setState(() => _launching = rocket.id);
     _speak(rocket.id, countdown);
     _sounds.play(Sfx.rocket);
@@ -377,7 +400,7 @@ class _SceneScreenState extends ConsumerState<SceneScreen> with TickerProviderSt
 
   /// A customer comes in for one of the goods on the shelves.
   void _startSale() {
-    if (!mounted || _sale != null || _shelved.isEmpty) return;
+    if (!_live || _sale != null || _shelved.isEmpty) return;
     final item = _shelved[_random.nextInt(_shelved.length)];
     final creature = Creature.byName(item.template);
     if (creature == null) return;
@@ -409,6 +432,9 @@ class _SceneScreenState extends ConsumerState<SceneScreen> with TickerProviderSt
   }
 
   String get _place => widget.habitat.label;
+
+  /// Back to the town, which shows this place when it has to be rebuilt.
+  void _back() => context.canPop() ? context.pop() : context.go('/?focus=${widget.habitat.place.name}');
 
   Future<void> _draw(int childId, Creature creature) async {
     if (_opening) return;
@@ -509,7 +535,9 @@ class _SceneScreenState extends ConsumerState<SceneScreen> with TickerProviderSt
         ? Strings.movedIn(arrivedCreature.label, _place, residents: widget.habitat.residents)
         : (child != null && residents.isEmpty ? Strings.sceneEmpty(_place, residents: widget.habitat.residents) : null);
 
-    return Scaffold(
+    return BackKey(
+      onBack: _back,
+      child: Scaffold(
       body: LayoutBuilder(builder: (context, box) {
         final view = SceneView(box.biggest);
         final origin = view.origin;
@@ -585,7 +613,7 @@ class _SceneScreenState extends ConsumerState<SceneScreen> with TickerProviderSt
                       onTap: () => _tapped(p.art, p.creature, p.pose),
                       held: _held?.id == p.art.id ? _lift : null,
                       onHold: (finger) => _pickUp(p.art, p.creature, finger, view),
-                      onCarry: (finger) => _carry(finger, view),
+                      onCarry: (finger) => _carry(p.art.id, finger, view),
                       onDrop: () => _putDown(p.art, p.creature, view),
                     );
                 // The food stands on the ground: who is on the ground farther back goes behind it.
@@ -641,8 +669,7 @@ class _SceneScreenState extends ConsumerState<SceneScreen> with TickerProviderSt
                   icon: 'map',
                   label: Strings.backToTown,
                   color: KidColors.grassDark,
-                  // Back to the town, which shows this place when it has to be rebuilt.
-                  onPressed: () => context.canPop() ? context.pop() : context.go('/?focus=${widget.habitat.place.name}'),
+                  onPressed: _back,
                 ),
               ),
               Positioned(top: 14, left: 0, right: 0, child: Center(child: _Title(habitat: widget.habitat))),
@@ -736,6 +763,7 @@ class _SceneScreenState extends ConsumerState<SceneScreen> with TickerProviderSt
           if (_opening) const ModalBarrier(dismissible: false),
         ]);
       }),
+    ),
     );
   }
 }

@@ -71,6 +71,7 @@ abstract final class Strings {
   static const camera = '用相機拍';
   static const photoLibrary = '從相簿選';
   static const captureHint = '對準你想畫的東西';
+  static const cameraUnavailable = '相機打不開，請找爸爸媽媽幫忙';
 
   /// A drawing made on real paper, photographed into the town (0.18).
   static const paperPhoto = '拍我畫在紙上的畫';
@@ -166,8 +167,9 @@ abstract final class Strings {
   static const parentGateTitle = '家長確認';
   static const callParent = '請找爸爸或媽媽來喔';
   static String gateQuestion(String a, String b) => '「$a」加「$b」等於多少？';
-  static const gateRules = '題目每次都不一樣。答錯 3 次要等 1 分鐘。';
-  static String gateWait(int s) => '答錯太多次了，請等 $s 秒';
+  static const gateRules = '題目每次都不一樣。答錯 3 次要等 1 分鐘，再答錯會等更久。';
+  static String gateWait(Duration d) =>
+      d.inSeconds >= 60 ? '答錯太多次了，請等 ${(d.inSeconds / 60).ceil()} 分鐘' : '答錯太多次了，請等 ${d.inSeconds + 1} 秒';
   static const wrongAnswer = '答案不對，換一題';
   static const backspace = '刪除';
 
@@ -199,7 +201,7 @@ abstract final class Strings {
   static const creatureVoices = '角色說話的聲音';
   static const creatureVoicesHint = '動物園、海洋館、恐龍樂園裡的角色說話時，用手機內建的語音念出來。';
   static const soundEffects = '音效和背景聲音';
-  static const soundEffectsHint = '塗顏色、點角色時的小聲音，還有每個地方的背景聲（鳥叫、下雨、海底泡泡）。手機切到靜音就不會響。';
+  static const soundEffectsHint = '塗顏色、點角色時的小聲音，還有每個地方的背景聲（鳥叫、下雨、海底泡泡）。大小跟著手機的媒體音量。';
   static const keepArt = '留住作品';
   static const keepArtHint = '作品只存在這支手機裡，沒有帳號可以備份。存到相簿，換手機也不會不見。';
   static String saveToAlbum(int n) => n == 0 ? '存到相簿（沒有新作品）' : '存到相簿（$n 張新作品）';
@@ -262,6 +264,16 @@ abstract final class Strings {
   static const permMicrophone = '麥克風';
   static const permNetwork = '網路';
   static const notUsed = '不使用';
+  static const deleteSome = '刪掉一張畫或一位小朋友';
+  static const deleteSomeTitle = '刪掉畫或小朋友';
+  static const deleteSomeHint = '點一張畫，可以把它連同做它的照片一起刪掉。刪掉的找不回來。';
+  static const noPictures = '還沒有畫。';
+  static const deletePicture = '刪掉這張畫';
+  static const deletePictureConfirm = '這張畫和做它的照片都會刪除，而且無法復原。確定要刪除嗎？';
+  static const deletedPicture = '已刪掉這張畫';
+  static const deleteChild = '刪掉這位小朋友';
+  static String deleteChildConfirm(String town) => '「$town」裡所有的畫、照片和地點都會刪除，而且無法復原。確定要刪除嗎？';
+  static const deletedChild = '已刪掉這位小朋友';
   static const deleteAll = '刪除所有資料';
   static const deleteAllConfirm = '所有作品和小朋友資料都會刪除，而且無法復原。確定要刪除嗎？';
   static const delete = '刪除';

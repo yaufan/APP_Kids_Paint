@@ -59,7 +59,9 @@ class _SentScreenState extends ConsumerState<SentScreen> with SingleTickerProvid
   @override
   Widget build(BuildContext context) {
     final store = ref.watch(artworkStoreProvider);
-    return Scaffold(
+    return BackKey(
+      onBack: () => _go(_town),
+      child: Scaffold(
       body: DecoratedBox(
         decoration: const BoxDecoration(
           gradient: RadialGradient(
@@ -142,6 +144,7 @@ class _SentScreenState extends ConsumerState<SentScreen> with SingleTickerProvid
           ),
         ),
       ),
+    ),
     );
   }
 }

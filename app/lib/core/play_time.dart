@@ -51,26 +51,51 @@ String dayOf(DateTime t) => '${t.year}-${t.month.toString().padLeft(2, '0')}-${t
 /// Today's play; null while it loads.
 final playTimeProvider = NotifierProvider<PlayClock, PlayTime?>(PlayClock.new);
 
-/// Counts the time the app is open on screen, every [tick], and keeps it
-/// in the settings so closing the app does not reset it. A new day starts
-/// from nothing.
+/// Whether the rest screen is up (2.2.2): the creatures in a place keep
+/// quiet under it.
+final restShowingProvider = NotifierProvider<RestShowing, bool>(RestShowing.new);
+
+class RestShowing extends Notifier<bool> {
+  @override
+  bool build() => false;
+
+  void set(bool showing) => state = showing;
+}
+
+/// Counts the child's play time, every [tick], and keeps it in the settings
+/// so closing the app does not reset it. A new day starts from nothing.
+///
+/// Only play counts (2.2.2): not while the app is out of sight, and not
+/// while [playing] is off (the rest screen, the parent gate and parent mode,
+/// `RestCurtain`). A phone clock moved back to an earlier day does not
+/// start a new day: the day's play stays used.
 class PlayClock extends Notifier<PlayTime?> {
-  static const tick = Duration(seconds: 15);
+  static const tick = Duration(seconds: 5);
+
+  /// Seconds are saved this often (and when the app leaves the screen).
+  static const saveEvery = Duration(seconds: 30);
 
   String? _day;
   var _seconds = 0, _extra = 0, _limit = SettingsRepository.defaultDailyMinutes;
-  var _onScreen = true;
+  var _onScreen = true, _unsaved = 0;
+
+  /// Whether the time now is the child's play.
+  var playing = true;
 
   SettingsRepository get _settings => ref.read(settingsRepositoryProvider);
 
   @override
   PlayTime? build() {
-    final timer = Timer.periodic(tick, (_) {
-      if (_onScreen) add(tick);
-    });
+    final timer = Timer.periodic(tick, (_) => _tick());
     final lifecycle = AppLifecycleListener(onStateChange: (s) {
-      _onScreen = s == AppLifecycleState.resumed;
-      if (_onScreen) add(Duration.zero); // back the next morning: a new day
+      final onScreen = s == AppLifecycleState.resumed;
+      if (onScreen == _onScreen) return;
+      _onScreen = onScreen;
+      if (onScreen) {
+        add(Duration.zero); // back the next morning: a new day
+      } else {
+        _save();
+      }
     });
     ref.onDispose(() {
       timer.cancel();
@@ -81,14 +106,23 @@ class PlayClock extends Notifier<PlayTime?> {
   }
 
   Future<void> _load() async {
-    final day = dayOf(ref.read(clockProvider)());
+    final today = dayOf(ref.read(clockProvider)());
     final limit = await _settings.dailyMinutes();
-    final play = await _settings.playOn(day);
+    final record = await _settings.playRecord();
     if (!ref.mounted) return;
-    _day = day;
     _limit = limit;
-    _seconds = play.seconds;
-    _extra = play.extraMinutes;
+    // The last day played is still today, or later when the phone's clock
+    // was moved back since: its play goes on.
+    if (record != null && record.day.compareTo(today) >= 0) {
+      _day = record.day;
+      _seconds = record.seconds;
+      _extra = record.extraMinutes;
+    } else {
+      _day = today;
+      _seconds = 0;
+      _extra = 0;
+    }
+    _unsaved = 0;
     _publish();
   }
 
@@ -97,28 +131,57 @@ class PlayClock extends Notifier<PlayTime?> {
         allowed: _limit == SettingsRepository.noLimit ? null : Duration(minutes: _limit + _extra),
       );
 
-  /// [played] more on screen.
-  Future<void> add(Duration played) async {
-    final day = _day;
-    if (day == null) return; // still loading
+  /// A new day once the clock has gone past the day being counted (not
+  /// when it was moved back).
+  void _roll() {
     final today = dayOf(ref.read(clockProvider)());
-    if (today != day) {
-      _day = today;
-      _seconds = 0;
-      _extra = 0;
-    }
-    _seconds += played.inSeconds;
-    _publish();
-    await _settings.setPlayOn(_day!, seconds: _seconds, extraMinutes: _extra);
+    if (today.compareTo(_day!) <= 0) return;
+    _day = today;
+    _seconds = 0;
+    _extra = 0;
   }
 
-  /// A parent gives [minutes] more today.
+  void _tick() {
+    if (_day == null || !_onScreen || !playing) return;
+    _roll();
+    _seconds += tick.inSeconds;
+    _unsaved += tick.inSeconds;
+    _publish();
+    if (_unsaved >= saveEvery.inSeconds) _save();
+  }
+
+  Future<void> _save() async {
+    final day = _day;
+    if (day == null) return;
+    _unsaved = 0;
+    await _settings.setPlayOn(day, seconds: _seconds, extraMinutes: _extra);
+  }
+
+  /// [played] more of play.
+  Future<void> add(Duration played) async {
+    if (_day == null) return; // still loading
+    _roll();
+    _seconds += played.inSeconds;
+    _publish();
+    await _save();
+  }
+
+  /// A parent gives [minutes] more today, from now: minutes already played
+  /// past the limit (a picture finished after it) are given back first.
   Future<void> extend(int minutes) async {
+    final allowed = state?.allowed;
+    if (allowed != null) {
+      final over = _seconds - allowed.inSeconds;
+      if (over > 0) _extra += (over + 59) ~/ 60;
+    }
     _extra += minutes;
     _publish();
-    if (_day != null) await _settings.setPlayOn(_day!, seconds: _seconds, extraMinutes: _extra);
+    await _save();
   }
 
   /// After a parent changes the daily limit.
-  Future<void> reload() => _load();
+  Future<void> reload() async {
+    await _save();
+    await _load();
+  }
 }

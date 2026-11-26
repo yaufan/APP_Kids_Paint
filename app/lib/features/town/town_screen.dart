@@ -18,6 +18,7 @@ import '../../core/providers.dart';
 import '../../core/repositories.dart';
 import '../../core/sounds.dart';
 import '../../core/town_time.dart';
+import '../../core/voice.dart';
 import '../../core/weather.dart';
 import '../parent/parent_gate.dart';
 import '../weather/weather_layer.dart';
@@ -133,7 +134,7 @@ class _TownScreenState extends ConsumerState<TownScreen> {
   /// is inside (instead of signs along the map's edges).
   void _choosePlace() {
     _sounds.play(Sfx.tap);
-    ref.read(voiceProvider).say(Strings.wherePlay);
+    sayAs(this, ref.read(voiceProvider), Strings.wherePlay);
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: KidColors.paper,
@@ -205,8 +206,9 @@ class _TownScreenState extends ConsumerState<TownScreen> {
 
   @override
   Widget build(BuildContext context) {
-    // The first day starts by naming the town.
-    if (ref.watch(welcomedProvider).value == false) return const WelcomeScreen();
+    // The first day starts by naming the town. The back key does nothing
+    // here: there is nothing to go back to, and the app stays open.
+    if (ref.watch(welcomedProvider).value == false) return const BackKey(onBack: null, child: WelcomeScreen());
     final child = ref.watch(currentChildProvider).value;
     final postcards = child == null ? const <Postcard>[] : ref.watch(postcardsProvider(child.id)).value ?? const [];
     final now = ref.watch(clockProvider)();
@@ -225,7 +227,9 @@ class _TownScreenState extends ConsumerState<TownScreen> {
         : null;
     final bubble = _bubble ?? (letter != null ? Strings.festivalLetter(letter.label) : (child != null && postcards.isEmpty ? Strings.emptyTown : null));
 
-    return Scaffold(
+    return BackKey(
+      onBack: null,
+      child: Scaffold(
       body: Stack(children: [
         Positioned.fill(
           child: TownMap(
@@ -299,6 +303,7 @@ class _TownScreenState extends ConsumerState<TownScreen> {
           ]),
         ),
       ]),
+    ),
     );
   }
 }

@@ -17,6 +17,7 @@ import '../../core/db/database.dart';
 import '../../core/places.dart';
 import '../../core/providers.dart';
 import '../../core/sounds.dart';
+import '../../core/voice.dart';
 import '../canvas/coloring.dart';
 import '../canvas/page_image.dart';
 
@@ -50,6 +51,9 @@ class _ReplayScreenState extends ConsumerState<ReplayScreen> with TickerProvider
   bool _refreshing = false, _dirty = false, _finished = false;
   Duration _lastSound = Duration.zero;
 
+  /// The voice that read the back out, to hush it when the child leaves.
+  Voice? _voice;
+
   void _sound(Sfx sfx) => ref.read(soundsProvider).play(sfx);
 
   @override
@@ -59,9 +63,11 @@ class _ReplayScreenState extends ConsumerState<ReplayScreen> with TickerProvider
   }
 
   Future<void> _load() async {
+    // Read before waiting: the child may leave before it has loaded.
+    final places = ref.read(placeRepositoryProvider);
     final page = await ref.read(artworkServiceProvider).load(widget.artworkId);
     final lines = await grayToImage(page.lines, page.document.width, page.document.height);
-    final place = await ref.read(placeRepositoryProvider).get(page.artwork.placeId);
+    final place = await places.get(page.artwork.placeId);
     if (!mounted) {
       lines.dispose();
       return;
@@ -74,6 +80,8 @@ class _ReplayScreenState extends ConsumerState<ReplayScreen> with TickerProvider
     _start();
   }
 
+  void _backToAlbum() => context.canPop() ? context.pop() : context.go('/album');
+
   /// Over to the back, where the words are read out; and back again.
   void _turn() {
     final note = _page?.artwork.note;
@@ -82,7 +90,8 @@ class _ReplayScreenState extends ConsumerState<ReplayScreen> with TickerProvider
     setState(() => _back = !_back);
     if (_back) {
       _flip.forward();
-      ref.read(voiceProvider).say(note);
+      _voice = ref.read(voiceProvider);
+      sayAs(this, _voice!, note);
     } else {
       _flip.reverse();
     }
@@ -149,6 +158,8 @@ class _ReplayScreenState extends ConsumerState<ReplayScreen> with TickerProvider
 
   @override
   void dispose() {
+    final voice = _voice;
+    if (voice != null) hushIfLast(this, voice);
     _ticker.dispose();
     _flip.dispose();
     _lines?.dispose();
@@ -160,7 +171,9 @@ class _ReplayScreenState extends ConsumerState<ReplayScreen> with TickerProvider
   Widget build(BuildContext context) {
     final page = _page;
     final lines = _lines;
-    return Scaffold(
+    return BackKey(
+      onBack: _backToAlbum,
+      child: Scaffold(
       body: PaperBackground(
         child: SafeArea(
           child: Padding(
@@ -171,7 +184,7 @@ class _ReplayScreenState extends ConsumerState<ReplayScreen> with TickerProvider
                   icon: 'album',
                   label: Strings.backToAlbum,
                   color: KidColors.skyDark,
-                  onPressed: () => context.canPop() ? context.pop() : context.go('/album'),
+                  onPressed: _backToAlbum,
                 ),
                 const Spacer(),
                 if (page?.artwork.note != null)
@@ -270,6 +283,7 @@ class _ReplayScreenState extends ConsumerState<ReplayScreen> with TickerProvider
           ),
         ),
       ),
+    ),
     );
   }
 }
