@@ -6,7 +6,13 @@
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
-        android:requestLegacyExternalStorage="true">
+        android:requestLegacyExternalStorage="true"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules">
+        <!-- No phone backup and no copy to a new phone (2.2.2): the photos,
+             pictures and names stay only on this phone. Parents keep the
+             pictures with 「存到相簿」 instead. -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -38,16 +44,9 @@
             android:name="flutterEmbedding"
             android:value="2" />
     </application>
-    <!-- Required to query activities that can process text, see:
-         https://developer.android.com/training/package-visibility and
-         https://developer.android.com/reference/android/content/Intent#ACTION_PROCESS_TEXT.
-
-         In particular, this is used by the Flutter engine in io.flutter.plugin.text.ProcessTextPlugin. -->
+    <!-- No PROCESS_TEXT query (2.2.2): the town name box offers no other
+         apps (translate, search) to open from it. -->
     <queries>
-        <intent>
-            <action android:name="android.intent.action.PROCESS_TEXT"/>
-            <data android:mimeType="text/plain"/>
-        </intent>
         <!-- The phone's text-to-speech engine, for what the creatures say (lib/core/voice.dart). -->
         <intent>
             <action android:name="android.intent.action.TTS_SERVICE"/>

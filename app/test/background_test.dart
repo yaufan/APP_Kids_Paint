@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -31,6 +32,18 @@ void main() {
     expect(Background.quiet.instead(Ambience.birds), isNull);
     expect(Background.byName(null), Background.auto);
     expect(Background.byName('xylophone'), Background.xylophone);
+  });
+
+  test('sounds play on the media stream and never take the audio focus (2.2.2)', () {
+    for (final music in [false, true]) {
+      final android = soundContext(music: music).android;
+      expect(android.usageType, music ? AndroidUsageType.media : AndroidUsageType.game);
+      expect(android.contentType, music ? AndroidContentType.music : AndroidContentType.sonification);
+      expect(android.audioFocus, AndroidAudioFocus.none, reason: 'effects, music and the voice never stop one another');
+    }
+    expect(soundContext(music: false).iOS.category, AVAudioSessionCategory.ambient);
+    // Not the ringtone stream, which is quiet when the phone is set to vibrate.
+    expect(File('lib/core/sounds.dart').readAsStringSync(), isNot(contains('respectSilence: true')));
   });
 
   testWidgets('parent mode: the choices are kept', (tester) async {

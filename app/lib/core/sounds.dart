@@ -182,8 +182,23 @@ class SilentSounds implements Sounds {
   void release(Object owner) {}
 }
 
-/// Sounds through the `audioplayers` plugin. They mix with the voice and
-/// with other apps, and follow the phone's silent switch.
+/// How the sounds reach the speaker (2.2.2). On Android: the media stream,
+/// the volume children and parents turn up for videos, so the sounds still
+/// play when the phone is set to vibrate or silent (the ringtone stream
+/// they used before went quiet then); and no audio focus, so the effects,
+/// the background sound and the voice never stop one another. On iPhone:
+/// mixed in with the rest, quiet with the silent switch.
+AudioContext soundContext({required bool music}) => AudioContext(
+      android: AudioContextAndroid(
+        usageType: music ? AndroidUsageType.media : AndroidUsageType.game,
+        contentType: music ? AndroidContentType.music : AndroidContentType.sonification,
+        audioFocus: AndroidAudioFocus.none,
+      ),
+      iOS: AudioContextIOS(category: AVAudioSessionCategory.ambient),
+    );
+
+/// Sounds through the `audioplayers` plugin ([soundContext]). They mix with
+/// the voice and with other apps.
 class SystemSounds implements Sounds {
   SystemSounds() {
     _lifecycle = AppLifecycleListener(onHide: () => _setAway(true), onShow: () => _setAway(false));
@@ -196,7 +211,15 @@ class SystemSounds implements Sounds {
   final _holders = AmbienceHolders();
   Future<void>? _setUp;
   AudioPlayer? _loop;
-  Ambience? _playing;
+
+  /// The background sound wanted, and the one the loop plays now.
+  Ambience? _playing, _sounding;
+
+  /// Switches of the background sound, one after the other: a stop asked
+  /// for while a start is still loading waits for it, so the sound never
+  /// starts after it was stopped (entering a place and leaving the app at
+  /// once).
+  Future<void> _switching = Future.value();
   var _enabled = true, _away = false;
 
   @override
@@ -220,9 +243,7 @@ class SystemSounds implements Sounds {
     _update();
   }
 
-  Future<void> _ready() => _setUp ??= AudioPlayer.global.setAudioContext(
-        AudioContextConfig(focus: AudioContextConfigFocus.mixWithOthers, respectSilence: true).build(),
-      );
+  Future<void> _ready() => _setUp ??= AudioPlayer.global.setAudioContext(soundContext(music: false));
 
   @override
   void play(Sfx sfx) {
@@ -233,7 +254,11 @@ class SystemSounds implements Sounds {
   Future<void> _play(Sfx sfx) async {
     try {
       await _ready();
-      final pool = await (_pools[sfx] ??= AudioPool.createFromAsset(path: 'sounds/${sfx.file}.wav', maxPlayers: 3));
+      final pool = await (_pools[sfx] ??= AudioPool.create(
+        source: AssetSource('sounds/${sfx.file}.wav'),
+        maxPlayers: 3,
+        audioContext: soundContext(music: false),
+      ));
       await pool.start(volume: _sfxVolume);
     } catch (_) {
       // No audio (a phone without it, or it failed once): silence is fine.
@@ -259,22 +284,30 @@ class SystemSounds implements Sounds {
     final wanted = _wanted;
     if (wanted == _playing) return;
     _playing = wanted;
-    unawaited(_switchTo(wanted));
+    _switching = _switching.then((_) => _apply());
   }
 
-  Future<void> _switchTo(Ambience? ambience) async {
+  /// Makes the loop play what is wanted now (a later wish queues another).
+  Future<void> _apply() async {
+    final ambience = _playing;
+    if (ambience == _sounding) return;
     try {
       await _ready();
       var loop = _loop;
       if (loop == null) {
         loop = _loop = AudioPlayer();
+        await loop.setAudioContext(soundContext(music: true));
         await loop.setReleaseMode(ReleaseMode.loop);
       }
       await loop.stop();
-      if (ambience == null || ambience != _playing) return;
+      _sounding = null;
+      if (ambience == null) return;
       await loop.setVolume(_ambienceVolume);
       await loop.play(AssetSource('sounds/${ambience.file}.wav'));
-    } catch (_) {}
+      _sounding = ambience;
+    } catch (_) {
+      _sounding = null;
+    }
   }
 
   void dispose() {

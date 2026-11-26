@@ -140,14 +140,17 @@ jobs:
           done
 
       # The privacy promise, checked on the real packages: no network, no
-      # location, no advertising ID (docs/safety-privacy.md).
+      # location, no advertising ID, and no camera, microphone, contacts or
+      # reading the photos (the phone's own camera app and photo picker do
+      # that) (docs/safety-privacy.md).
       - name: Check Android permissions
         run: |
           AAPT2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
           for apk in build/kids-paint-*.apk; do
             "$AAPT2" dump permissions "$apk" | tee -a permissions.txt
           done
-          if grep -E 'INTERNET|LOCATION|AD_ID' permissions.txt; then
+          # WRITE_EXTERNAL_STORAGE (up to Android 10, for 「存到相簿」) is the only one.
+          if grep -E 'INTERNET|LOCATION|AD_ID|CAMERA|RECORD_AUDIO|READ_CONTACTS|READ_MEDIA_|READ_EXTERNAL_STORAGE' permissions.txt; then
             echo "::error::The APK asks for a permission the app promises not to use"
             exit 1
           fi
