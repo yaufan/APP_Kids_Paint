@@ -222,6 +222,14 @@ class ArtworkService {
     await _store.delete(artwork.folder);
     await _repo.delete(artwork.id);
   }
+
+  /// The files of every artwork [childId] made, drafts too (before the
+  /// child is deleted in parent mode).
+  Future<void> deleteFilesOf(int childId) async {
+    for (final artwork in await _repo.allOf(childId)) {
+      await _store.delete(artwork.folder);
+    }
+  }
 }
 
 /// The photo re-encoded without EXIF (GPS, time taken, phone model), turned

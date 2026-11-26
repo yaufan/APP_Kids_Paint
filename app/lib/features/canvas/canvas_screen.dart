@@ -527,6 +527,8 @@ class _CanvasScreenState extends ConsumerState<CanvasScreen> with SingleTickerPr
   Widget build(BuildContext context) {
     final page = _page;
     final wide = MediaQuery.sizeOf(context).aspectRatio > 1;
+    // A phone held sideways: little height for the tools.
+    final short = MediaQuery.sizeOf(context).height < 500;
     final color = Color(_color);
 
     final creature = _creature;
@@ -686,7 +688,7 @@ class _CanvasScreenState extends ConsumerState<CanvasScreen> with SingleTickerPr
       color: KidColors.grass,
       edge: KidColors.grassDark,
       width: 220,
-      height: 76,
+      height: short ? 62 : 76,
       child: const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
         KidIcon('check', size: 42, color: Colors.white),
         SizedBox(width: 10),
@@ -715,12 +717,24 @@ class _CanvasScreenState extends ConsumerState<CanvasScreen> with SingleTickerPr
                         SizedBox(
                           width: 300,
                           child: Column(children: [
-                            tools,
-                            if (_tool == Tool.stamp) ...[const SizedBox(height: 14), shapes],
-                            if (_tool == Tool.crayon) ...[const SizedBox(height: 14), pens],
-                            const SizedBox(height: 16),
-                            palette,
-                            const Spacer(),
+                            // Scrolls when there is not room for it all (a
+                            // phone held sideways), so every color can be
+                            // reached and 「畫好了」 stays on the screen (2.2.2).
+                            Expanded(
+                              child: SingleChildScrollView(
+                                key: const ValueKey('tool-column'),
+                                // Room for the chosen tool, which jumps up.
+                                padding: const EdgeInsets.only(top: 8, bottom: 8),
+                                child: Column(children: [
+                                  tools,
+                                  if (_tool == Tool.stamp) ...[const SizedBox(height: 14), shapes],
+                                  if (_tool == Tool.crayon) ...[const SizedBox(height: 14), pens],
+                                  const SizedBox(height: 16),
+                                  palette,
+                                ]),
+                              ),
+                            ),
+                            const SizedBox(height: 8),
                             done,
                           ]),
                         ),

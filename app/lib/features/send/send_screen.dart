@@ -74,82 +74,107 @@ class _SendScreenState extends ConsumerState<SendScreen> {
               if (data == null) return const Center(child: BouncingDots());
               final picture = store.open(data.artwork.folder).thumbnail;
               final cards = _more ? PlaceKind.values : data.kinds;
-              return Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 560),
-                  child: Column(
+              // Gugu holding the postcard; beside it [below] the question.
+              Widget header({required bool below}) => Stack(
+                    clipBehavior: Clip.none,
                     children: [
-                      SizedBox(
-                        height: 220,
-                        child: Stack(
-                          clipBehavior: Clip.none,
-                          children: [
-                            Positioned(
-                              left: 14,
-                              top: 12,
-                              child: NavButton(icon: 'back', label: Strings.close, onPressed: () => context.pop()),
-                            ),
-                            Positioned(
-                              left: 30,
-                              top: 70,
-                              child: PostcardFrame(
-                                tilt: -8,
-                                padding: 7,
-                                radius: 16,
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(10),
-                                  child: Image.file(picture, width: 128, height: 118, fit: BoxFit.cover),
-                                ),
-                              ),
-                            ),
-                            const Positioned(left: 128, top: 20, child: ArtSvg(Art.pigeon, size: 126)),
-                            const Positioned(right: 16, top: 150, child: VoiceBubble(Strings.whereTo, fontSize: 19)),
-                          ],
-                        ),
+                      Positioned(
+                        left: 14,
+                        top: 12,
+                        child: NavButton(icon: 'back', label: Strings.close, onPressed: () => context.pop()),
                       ),
-                      Expanded(
-                        child: GridView.count(
-                          padding: const EdgeInsets.fromLTRB(22, 18, 22, 22),
-                          crossAxisCount: _more ? 3 : 2,
-                          mainAxisSpacing: 16,
-                          crossAxisSpacing: 16,
-                          childAspectRatio: _more ? 0.9 : 1.05,
-                          children: [
-                            for (final (i, kind) in cards.indexed)
-                              _PlaceCard(
-                                kind: kind,
-                                tag: !_more && i == 0 && data.sentBefore ? Strings.lastTime : null,
-                                compact: _more,
-                                onTap: _sending ? null : () => _send(kind),
-                              ),
-                          ],
-                        ),
-                      ),
-                      if (!_more)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 22),
-                          child: ChunkyButton(
-                            label: Strings.morePlaces,
-                            onPressed: () => setState(() => _more = true),
-                            width: 230,
-                            height: 64,
-                            depth: 5,
-                            child: const Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                ArtSvg('assets/art/places/zoo.svg', size: 30),
-                                ArtSvg('assets/art/places/food.svg', size: 30),
-                                ArtSvg('assets/art/places/water.svg', size: 30),
-                                SizedBox(width: 8),
-                                Text(Strings.morePlaces, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-                              ],
-                            ),
+                      Positioned(
+                        left: 30,
+                        top: 70,
+                        child: PostcardFrame(
+                          tilt: -8,
+                          padding: 7,
+                          radius: 16,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Image.file(picture, width: 128, height: 118, fit: BoxFit.cover),
                           ),
                         ),
+                      ),
+                      const Positioned(left: 128, top: 20, child: ArtSvg(Art.pigeon, size: 126)),
+                      if (below)
+                        const Positioned(left: 24, top: 236, child: VoiceBubble(Strings.whereTo, fontSize: 19))
+                      else
+                        const Positioned(right: 16, top: 150, child: VoiceBubble(Strings.whereTo, fontSize: 19)),
                     ],
+                  );
+              Widget grid({required bool compact, required int columns}) => GridView.count(
+                    padding: const EdgeInsets.fromLTRB(22, 18, 22, 22),
+                    crossAxisCount: columns,
+                    mainAxisSpacing: 16,
+                    crossAxisSpacing: 16,
+                    childAspectRatio: _more ? 0.9 : (compact ? 1.0 : 1.05),
+                    children: [
+                      for (final (i, kind) in cards.indexed)
+                        _PlaceCard(
+                          kind: kind,
+                          tag: !_more && i == 0 && data.sentBefore ? Strings.lastTime : null,
+                          compact: compact || _more,
+                          onTap: _sending ? null : () => _send(kind),
+                        ),
+                    ],
+                  );
+              final more = _more
+                  ? null
+                  : Padding(
+                      padding: const EdgeInsets.only(bottom: 22),
+                      child: ChunkyButton(
+                        label: Strings.morePlaces,
+                        onPressed: () => setState(() => _more = true),
+                        width: 230,
+                        height: 64,
+                        depth: 5,
+                        child: const Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            ArtSvg('assets/art/places/zoo.svg', size: 30),
+                            ArtSvg('assets/art/places/food.svg', size: 30),
+                            ArtSvg('assets/art/places/water.svg', size: 30),
+                            SizedBox(width: 8),
+                            Text(Strings.morePlaces, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+                          ],
+                        ),
+                      ),
+                    );
+              return LayoutBuilder(builder: (context, box) {
+                // A phone held sideways (2.2.2): Gugu beside the places, so
+                // the places are not squeezed out under her.
+                if (box.maxWidth > box.maxHeight && box.maxHeight < 520) {
+                  return Row(children: [
+                    SizedBox(
+                      width: 280,
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.topLeft,
+                        child: SizedBox(width: 280, height: 300, child: header(below: true)),
+                      ),
+                    ),
+                    Expanded(
+                      child: Column(children: [
+                        Expanded(child: grid(compact: true, columns: 4)),
+                        ?more,
+                      ]),
+                    ),
+                  ]);
+                }
+                return Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 560),
+                    child: Column(
+                      children: [
+                        SizedBox(height: 220, child: header(below: false)),
+                        Expanded(child: grid(compact: false, columns: _more ? 3 : 2)),
+                        ?more,
+                      ],
+                    ),
                   ),
-                ),
-              );
+                );
+              });
             },
           ),
         ),

@@ -9,6 +9,7 @@ import '../features/album/replay_screen.dart';
 import '../features/canvas/canvas_screen.dart';
 import '../features/capture/capture_screen.dart';
 import '../features/lineart/style_picker_screen.dart';
+import '../features/parent/delete_screen.dart';
 import '../features/parent/notes_screen.dart';
 import '../features/parent/parent_gate.dart';
 import '../features/parent/parent_screen.dart';
@@ -89,5 +90,6 @@ GoRouter buildRouter() => GoRouter(
         GoRoute(path: '/parent/share', builder: (_, _) => const ShareScreen()),
         GoRoute(path: '/parent/notes', builder: (_, _) => const NotesScreen()),
         GoRoute(path: '/parent/print', builder: (_, _) => const PrintScreen()),
+        GoRoute(path: '/parent/delete', builder: (_, _) => const DeleteScreen()),
       ],
     );

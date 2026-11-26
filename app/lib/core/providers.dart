@@ -8,6 +8,7 @@ import 'artwork_service.dart';
 import 'creatures.dart';
 import 'db/database.dart';
 import 'festivals.dart';
+import 'photo_picker.dart';
 import 'places.dart';
 import 'repositories.dart';
 import 'printing.dart';
@@ -51,23 +52,34 @@ final lineArtEngineProvider = Provider<LineArtEngine>((ref) => TeedLineArtEngine
 
 final childrenProvider = StreamProvider<List<Child>>((ref) => ref.watch(childRepositoryProvider).watchAll());
 
-/// The child currently using the app; falls back to the first child.
+/// The child a sibling picked on the town map in this run of the app; null
+/// until then, and the one kept in the settings is used (2.2.2).
 final currentChildIdProvider = NotifierProvider<CurrentChildId, int?>(CurrentChildId.new);
 
 class CurrentChildId extends Notifier<int?> {
   @override
   int? build() => null;
 
-  void select(int id) => state = id;
+  /// [id] uses the app now, also after the phone closes and reopens it.
+  Future<void> select(int id) async {
+    state = id;
+    await ref.read(settingsRepositoryProvider).setCurrentChild(id);
+  }
 }
 
+/// The child currently using the app: the one picked last (kept when the
+/// app closes), else the first child.
 final currentChildProvider = FutureProvider<Child>((ref) async {
   final repo = ref.watch(childRepositoryProvider);
-  final id = ref.watch(currentChildIdProvider);
+  final picked = ref.watch(currentChildIdProvider);
   final children = ref.watch(childrenProvider.future);
+  final id = picked ?? await ref.watch(settingsRepositoryProvider).currentChild();
   final fallback = await repo.ensureDefault();
   return (await children).where((c) => c.id == id).firstOrNull ?? fallback;
 });
+
+/// The phone's camera and photo album; tests use a pretend one.
+final photoPickerProvider = Provider<PhotoPicker>((ref) => SystemPhotoPicker(ref.watch(settingsRepositoryProvider)));
 
 final artworksProvider = StreamProvider.family<List<Artwork>, ({int childId, bool favoritesOnly})>(
   (ref, q) => ref.watch(artworkRepositoryProvider).watchForChild(q.childId, favoritesOnly: q.favoritesOnly),
@@ -154,7 +166,11 @@ final stampPicturesProvider = FutureProvider.family<List<Artwork>, int>((ref, ch
 const stampPictureCount = 8;
 
 /// The phone's speech engine; tests use a silent one.
-final systemVoiceProvider = Provider<Voice>((ref) => SystemVoice());
+final systemVoiceProvider = Provider<Voice>((ref) {
+  final voice = SystemVoice();
+  ref.onDispose(voice.dispose);
+  return voice;
+});
 
 /// Whether the town has been named yet (else the welcome screen shows).
 final welcomedProvider = FutureProvider<bool>((ref) => ref.watch(settingsRepositoryProvider).welcomed());

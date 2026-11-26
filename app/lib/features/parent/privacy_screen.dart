@@ -6,6 +6,7 @@ import '../../app/art.dart';
 import '../../app/strings.dart';
 import '../../app/theme.dart';
 import '../../core/providers.dart';
+import '../../core/sharing.dart';
 
 /// What the app keeps, what it uses, and how to delete it
 /// (docs/safety-privacy.md).
@@ -31,6 +32,10 @@ class PrivacyScreen extends ConsumerWidget {
     if (sure != true) return;
     await ref.read(settingsRepositoryProvider).deleteEverything();
     await ref.read(artworkStoreProvider).deleteAll();
+    // And the copies the phone's photo picker and share sheet kept (2.2.2).
+    await ref.read(photoPickerProvider).clearLeftovers();
+    await clearSharedCards();
+    ref.invalidate(currentChildIdProvider);
     ref.invalidate(currentChildProvider);
     ref.invalidate(welcomedProvider); // a fresh start: name the town again
     if (!context.mounted) return;
@@ -131,12 +136,22 @@ class PrivacyScreen extends ConsumerWidget {
               color: Colors.white,
               borderRadius: BorderRadius.circular(24),
               clipBehavior: Clip.antiAlias,
-              child: ListTile(
-                leading: const KidIcon('trash', size: 22, color: KidColors.coralDark),
-                title: const Text(Strings.deleteAll, style: TextStyle(color: KidColors.coralDark)),
-                trailing: const KidIcon('chevron', size: 20, color: Color(0xFFB9B2A4)),
-                onTap: () => _deleteAll(context, ref),
-              ),
+              child: Column(children: [
+                ListTile(
+                  key: const ValueKey('delete-some-row'),
+                  leading: const KidIcon('trash', size: 22, color: KidColors.coralDark),
+                  title: const Text(Strings.deleteSome, style: TextStyle(color: KidColors.coralDark)),
+                  trailing: const KidIcon('chevron', size: 20, color: Color(0xFFB9B2A4)),
+                  onTap: () => context.push('/parent/delete'),
+                ),
+                const Divider(height: 1, indent: 16, endIndent: 16, color: KidColors.line),
+                ListTile(
+                  leading: const KidIcon('trash', size: 22, color: KidColors.coralDark),
+                  title: const Text(Strings.deleteAll, style: TextStyle(color: KidColors.coralDark)),
+                  trailing: const KidIcon('chevron', size: 20, color: Color(0xFFB9B2A4)),
+                  onTap: () => _deleteAll(context, ref),
+                ),
+              ]),
             ),
             const SizedBox(height: 10),
             const Center(child: ArtSvg(Art.logo, size: 40)),

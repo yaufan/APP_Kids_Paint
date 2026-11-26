@@ -334,6 +334,16 @@ Future<void> runWalkthrough(WidgetTester tester, {required Uint8List photo, requ
   await waitFor(tester, find.text(Strings.allOnPhone));
   await idle(tester, 500);
   await shot('13_privacy');
+  // Deleting one picture or one child (2.2.2): only looked at here.
+  await tester.ensureVisible(find.byKey(const ValueKey('delete-some-row')));
+  await tester.pump();
+  await tester.tap(find.byKey(const ValueKey('delete-some-row')));
+  await waitFor(tester, find.byKey(ValueKey('delete-pick-${saved.single.id}')));
+  await idle(tester, 600);
+  await shot('13b_delete');
+  await tester.tap(find.byType(BackButton));
+  await waitFor(tester, find.text(Strings.allOnPhone));
+  await idle(tester, 400);
 
   // The child turns the postcard over: the words on its back, read out.
   GoRouter.of(tester.element(find.text(Strings.allOnPhone))).go('/replay/${saved.single.id}');
