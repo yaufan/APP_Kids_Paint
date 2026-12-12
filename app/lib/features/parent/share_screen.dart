@@ -11,6 +11,7 @@ import '../../app/widgets.dart';
 import '../../core/creatures.dart';
 import '../../core/places.dart';
 import '../../core/providers.dart';
+import 'parent_gate.dart';
 import '../../core/repositories.dart';
 
 /// How a shared card says where the postcard went.
@@ -58,11 +59,13 @@ class _ShareScreenState extends ConsumerState<ShareScreen> {
       final box = _button.currentContext?.findRenderObject() as RenderBox?;
       final origin = box == null ? null : box.localToGlobal(Offset.zero) & box.size;
       final sent = postcard.artwork.sentAt ?? postcard.artwork.updatedAt;
-      await ref.read(sharerProvider).shareImage(
+      final sharer = ref.read(sharerProvider);
+      // Off to LINE and back: parent mode stays open (ParentOutside).
+      await ParentOutside.during(() => sharer.shareImage(
             data!.buffer.asUint8List(),
             name: '畫畫小鎮-${sent.year}${_two(sent.month)}${_two(sent.day)}.png',
             origin: origin,
-          );
+          ));
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text(Strings.shareFailed)));
     } finally {

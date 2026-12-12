@@ -81,6 +81,40 @@ class GateLockKeeper extends Notifier<GateLock?> {
   }
 }
 
+/// A phone sheet that parent mode opens on purpose (2.2.2): sharing (LINE,
+/// IG...), printing, saving to the photo album. While it is up (and a
+/// moment after, as the phone may report the app hidden late), the app
+/// going to the background does not close parent mode or use up the pass.
+abstract final class ParentOutside {
+  static var _open = 0;
+  static DateTime? _endedAt;
+
+  /// How long after the sheet is done a trip away still counts as its own.
+  static const grace = Duration(seconds: 5);
+
+  static bool get active {
+    final ended = _endedAt;
+    return _open > 0 || (ended != null && DateTime.now().difference(ended) < grace);
+  }
+
+  /// Runs [sheet], which opens the phone's sheet.
+  static Future<T> during<T>(Future<T> Function() sheet) async {
+    _open++;
+    try {
+      return await sheet();
+    } finally {
+      _open--;
+      _endedAt = DateTime.now();
+    }
+  }
+
+  /// Forgets any sheet (tests).
+  static void reset() {
+    _open = 0;
+    _endedAt = null;
+  }
+}
+
 /// Full screen, so a child cannot tap past it. The bear asks the child to
 /// fetch a grown-up; wrong answers get a new question, and after three in a
 /// row the gate waits: a minute, then five, then fifteen, until a right

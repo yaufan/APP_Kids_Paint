@@ -112,8 +112,16 @@ class _RestCurtainState extends ConsumerState<RestCurtain> {
 
   /// Out of sight. Parent mode (and the gate, by itself) closes: whoever
   /// opens the app next is a child until a grown-up answers again.
+  ///
+  /// Except when parent mode itself opened the phone's share sheet, print
+  /// dialog or album ([ParentOutside]): the grown-up comes back to where
+  /// they were, unless they stayed away longer than the idle limit.
   void _onHide() {
     _hidden = true;
+    if (_inParentMode && ParentOutside.active) {
+      _outsideSince = ref.read(clockProvider)();
+      return;
+    }
     _closeParent();
     if (_unlocked) setState(() => _unlocked = false);
     _lockAgain?.cancel();
@@ -121,10 +129,16 @@ class _RestCurtainState extends ConsumerState<RestCurtain> {
 
   void _onShow() {
     _hidden = false;
+    final outside = _outsideSince;
+    _outsideSince = null;
+    if (outside != null && ref.read(clockProvider)().difference(outside) >= ParentGatePage.idleLimit) _closeParent();
     _idle = Duration.zero;
     _check(ref.read(playTimeProvider));
     _counting();
   }
+
+  /// When parent mode went to a share sheet, print dialog or the album.
+  DateTime? _outsideSince;
 
   /// Back to the town from parent mode; the way in is used up.
   void _closeParent() {

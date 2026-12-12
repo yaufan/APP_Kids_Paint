@@ -10,6 +10,7 @@ import '../../core/db/database.dart';
 import '../../core/places.dart';
 import '../../core/play_time.dart';
 import '../../core/providers.dart';
+import 'parent_gate.dart';
 import '../../core/repositories.dart';
 import '../../core/sounds.dart';
 import '../../core/town_time.dart';
@@ -47,7 +48,8 @@ class _ParentScreenState extends ConsumerState<ParentScreen> {
     setState(() => _waiting = null);
     String message;
     try {
-      final saved = await ref.read(albumExportProvider).saveNew();
+      final export = ref.read(albumExportProvider);
+      final saved = await ParentOutside.during(export.saveNew);
       message = saved == null ? Strings.albumNotAllowed : Strings.savedToAlbum(saved);
     } on Exception {
       message = Strings.albumFailed; // the ones saved so far stay marked

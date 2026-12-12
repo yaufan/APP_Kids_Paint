@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -20,7 +21,11 @@ import 'package:kids_paint/features/parent/parent_gate.dart';
 /// gate, parent mode or the app in the background), and parent mode closes
 /// when the app leaves the screen or nobody touches it for five minutes.
 void main() {
-  final now = DateTime(2026, 11, 26, 10);
+  var now = DateTime(2026, 11, 26, 10);
+  setUp(() {
+    now = DateTime(2026, 11, 26, 10);
+    ParentOutside.reset();
+  });
 
   Future<ProviderContainer> pumpApp(WidgetTester tester, {int playedMinutes = 0, int limit = 30}) async {
     tester.view.physicalSize = const Size(1080, 2340);
@@ -204,5 +209,46 @@ void main() {
     expect(find.text(Strings.callParent), findsNothing);
     expect(ParentGatePage.showing.value, 0);
     await unmount(tester);
+  });
+
+  testWidgets('sharing, printing or saving to the album from parent mode does not close it', (tester) async {
+    await pumpApp(tester);
+    await openParentMode(tester);
+    ParentPass.grant(); // a way in not used yet
+    // The share sheet (or the print dialog, or the album) opens; the phone
+    // goes to LINE and comes back.
+    final sheet = Completer<void>();
+    final sharing = ParentOutside.during(() => sheet.future);
+    await leaveApp(tester);
+    await tester.pump(const Duration(minutes: 1));
+    await backToApp(tester);
+    sheet.complete();
+    await sharing;
+    await settle(tester);
+    expect(find.text(Strings.dailyLimit), findsOneWidget, reason: 'still in parent mode');
+    expect(ParentPass.take(), isTrue, reason: 'the way in was not used up');
+
+    // Away on purpose, but for longer than five minutes: closed on return.
+    final again = Completer<void>();
+    final printing = ParentOutside.during(() => again.future);
+    await leaveApp(tester);
+    now = now.add(const Duration(minutes: 6));
+    await backToApp(tester);
+    again.complete();
+    await printing;
+    await settle(tester);
+    expect(find.text(Strings.dailyLimit), findsNothing);
+    expect(find.bySemanticsLabel(Strings.takePhoto), findsOneWidget);
+    await unmount(tester);
+  });
+
+  test('share, print and save to the album open their sheets through ParentOutside', () {
+    for (final (file, call) in [
+      ('lib/features/parent/share_screen.dart', 'ParentOutside.during(() => sharer.shareImage('),
+      ('lib/features/parent/print_screen.dart', 'ParentOutside.during(() => printer.printPages('),
+      ('lib/features/parent/parent_screen.dart', 'ParentOutside.during(export.saveNew)'),
+    ]) {
+      expect(File(file).readAsStringSync(), contains(call), reason: file);
+    }
   });
 }

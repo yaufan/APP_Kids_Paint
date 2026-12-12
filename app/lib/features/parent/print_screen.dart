@@ -9,6 +9,7 @@ import '../../core/creatures.dart';
 import '../../core/db/database.dart';
 import '../../core/festivals.dart';
 import '../../core/providers.dart';
+import 'parent_gate.dart';
 
 /// Parent mode: coloring pages printed on real paper (0.18), A4, through
 /// the phone's print dialog (or saved as a PDF). The app's own pages, and
@@ -49,7 +50,8 @@ class _PrintScreenState extends ConsumerState<PrintScreen> {
                   ? (await rootBundle.load(Art.page(p.asset!))).buffer.asUint8List()
                   : await store.open(p.artwork!.folder).lines.readAsBytes(),
       ];
-      await ref.read(printerProvider).printPages(pages, name: Strings.printName);
+      final printer = ref.read(printerProvider);
+      await ParentOutside.during(() => printer.printPages(pages, name: Strings.printName));
     } catch (_) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text(Strings.printFailed)));
     } finally {
